@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+// Corrected package imports
 import 'package:plagiarishield_sim/storage/history_storage.dart';
 import 'package:plagiarishield_sim/storage/credential_storage.dart';
 import 'package:plagiarishield_sim/storage/uuid.dart';
 import '../models/history_entry.dart';
 import '../services/api_service.dart'; // Import ang totoong API service
 import 'dart:convert'; // Para sa jsonEncode
+import 'package:url_launcher/url_launcher.dart'; // <-- DAGDAG PARA SA LINKS
 
 /// Screen that generates and displays a plagiarism report
 class ReportScreen extends StatefulWidget {
@@ -36,6 +38,7 @@ class _ReportScreenState extends State<ReportScreen> {
   String aiExplanation = '';
   bool _loading = true;
   String _errorMessage = ''; // Para sa error handling
+  List<Map<String, dynamic>> _googleSources = []; // <-- BAGO: Para sa sources
 
   // -----------------------------------------------------------------
   // ITO ANG AYOS: Gumawa ng instance ng ApiService
@@ -46,6 +49,15 @@ class _ReportScreenState extends State<ReportScreen> {
   void initState() {
     super.initState();
     _prepareReport(); // Start preparing report
+  }
+
+  /// Helper function to launch URL
+  Future<void> _launchURL(String url) async {
+    final Uri uri = Uri.parse(url);
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      print('Could not launch $url');
+      // Opcional: magpakita ng SnackBar error
+    }
   }
 
   /// Prepares plagiarism report (fresh or from history)
@@ -82,6 +94,8 @@ class _ReportScreenState extends State<ReportScreen> {
       // -----------------------------------------------------------------
       _processApiResponse(apiResponse);
     } catch (e) {
+      // BAGO: Mag-print ng error para mas madali i-debug
+      print("Error sa _prepareReport: ${e.toString()}");
       if (mounted) {
         setState(() {
           _loading = false;
@@ -132,6 +146,11 @@ class _ReportScreenState extends State<ReportScreen> {
       return;
     }
 
+    // BAGO: I-print ang buong response galing sa API para ma-check
+    print("--- RAW API RESPONSE ---");
+    print(jsonEncode(apiResponse)); // I-print as JSON string
+    print("------------------------");
+
     // Kalkulahin ang stats
     totalSentences = apiResponse.length;
     plagiarizedSentences =
@@ -140,13 +159,47 @@ class _ReportScreenState extends State<ReportScreen> {
         ? 0.0
         : (plagiarizedSentences / totalSentences) * 100;
 
+    // -----------------------------------------------------------------
+    // BINAGO: Kunin ang 'closest_text' bilang source
+    // -----------------------------------------------------------------
+    final Set<String> uniqueClosestTexts = {};
+    final List<Map<String, dynamic>> allSources = [];
+
+    for (var result in apiResponse) {
+      final label = result['label'] as String?;
+      if (label != 'Original') {
+        // ---- ITO ANG BAGONG LOGIC ---
+        final originalSentence = result['text'] as String? ?? 'No original text';
+        final closestText =
+            result['closest_text'] as String? ?? 'No similar text found.';
+
+        // Gamitin ang closest_text bilang "unique" key para iwas duplicate
+        if (uniqueClosestTexts.add(closestText)) {
+          // Gumawa ng "source" object na ipapakita
+          allSources.add({
+            "title":
+                'Flagged: "$originalSentence"', // Title ay ang original sentence
+            "link": "", // Walang link galing sa API
+            "snippet":
+                'Found similarity with (from local data): "$closestText"' // Snippet ay ang closest_text
+          });
+        }
+        // ---- WAKAS NG BAGONG LOGIC ---
+      }
+    }
+    // -----------------------------------------------------------------
+
     // Bumuo ng AI Explanation at Text Highlights
     aiExplanation = _generateAIExplanation(apiResponse);
     spans = _highlightText(apiResponse);
 
+    // BAGO: I-print kung ilang sources ang nahanap
+    print("Natagpuang unique local sources: ${allSources.length}");
+
     if (mounted) {
       setState(() {
         _loading = false;
+        _googleSources = allSources; // <-- SET STATE (gamit pa rin ang variable name na ito)
       });
     }
   }
@@ -245,7 +298,7 @@ class _ReportScreenState extends State<ReportScreen> {
     if (firstFlagged == null) {
       return 'AI analysis complete. Please review the highlighted text.';
     }
-    
+
     // Tiyakin na ang 'confidence' ay double
     double confidence = 0.0;
     if (firstFlagged['confidence'] is num) {
@@ -257,7 +310,8 @@ class _ReportScreenState extends State<ReportScreen> {
       closestText = '${closestText.substring(0, 70)}...';
     }
 
-    return 'The AI detected a ${plagiarismPercentage.toStringAsFixed(1)}% similarity. At least $plagiarizedSentences sentence(s) matched known sources, starting with a text similar to: "$closestText" (Confidence: ${confidence.toStringAsFixed(1)}%)';
+    // BINAGO: Mas klaro na explanation
+    return 'The AI detected a ${plagiarismPercentage.toStringAsFixed(1)}% similarity. At least $plagiarizedSentences sentence(s) matched text from the local database, starting with a text similar to: "$closestText" (Confidence: ${confidence.toStringAsFixed(1)}%)';
   }
 
   @override
@@ -265,11 +319,12 @@ class _ReportScreenState extends State<ReportScreen> {
     if (_loading) {
       return Scaffold(
         appBar: AppBar(
-            title: const Text('Generating Report...'),
-            backgroundColor: const Color(0xFF43C5FC),
-            iconTheme: const IconThemeData(color: Colors.white),
-            titleTextStyle: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
-          ),
+          title: const Text('Generating Report...'),
+          backgroundColor: const Color(0xFF43C5FC),
+          iconTheme: const IconThemeData(color: Colors.white),
+          titleTextStyle: const TextStyle(
+              color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
+        ),
         backgroundColor: const Color(0xFFF5F9FC),
         body: const Center(
           child: Column(
@@ -288,11 +343,12 @@ class _ReportScreenState extends State<ReportScreen> {
     if (_errorMessage.isNotEmpty) {
       return Scaffold(
         appBar: AppBar(
-            title: const Text('Error'),
-            backgroundColor: const Color(0xFF43C5FC),
-            iconTheme: const IconThemeData(color: Colors.white),
-            titleTextStyle: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
-          ),
+          title: const Text('Error'),
+          backgroundColor: const Color(0xFF43C5FC),
+          iconTheme: const IconThemeData(color: Colors.white),
+          titleTextStyle: const TextStyle(
+              color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
+        ),
         backgroundColor: const Color(0xFFF5F9FC),
         body: Center(
           child: Padding(
@@ -386,8 +442,134 @@ class _ReportScreenState extends State<ReportScreen> {
               ),
               const SizedBox(height: 20),
 
-              // Dito mo pwedeng ilagay ang listahan ng "Possible Sources"
-              // kung ibabalik ng API mo
+              // -----------------------------------------------------------------
+              // BAGO: Listahan ng Possible Sources
+              // -----------------------------------------------------------------
+              const Text(
+                'Possible Sources (from Local Database):', // <-- BINAGO ANG TITLE
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              if (_googleSources.isEmpty && plagiarizedSentences > 0)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.grey.shade200)),
+                  child: const Text(
+                    'AI detected matches, but no external Google sources were returned.', // Ito ay mananatili
+                    style: TextStyle(fontSize: 14, fontStyle: FontStyle.italic),
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              else if (_googleSources.isEmpty && plagiarizedSentences == 0)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.grey.shade200)),
+                  child: const Text(
+                    'No sources found.',
+                    style: TextStyle(fontSize: 14, fontStyle: FontStyle.italic),
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              else
+                ListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: _googleSources.length,
+                  itemBuilder: (context, index) {
+                    final source = _googleSources[index];
+                    return SourceCard(
+                      title: source['title'] as String? ?? 'No Title',
+                      url: source['link'] as String? ?? '', // Ito ay magiging empty string
+                      snippet: source['snippet'] as String? ??
+                          'No snippet available.',
+                      onTap: () {
+                        final url = source['link'] as String?;
+                        if (url != null && url.isNotEmpty) { // Hindi ito mangyayari pero safe na iwan
+                          _launchURL(url);
+                        }
+                      },
+                    );
+                  },
+                ),
+              // -----------------------------------------------------------------
+
+              const SizedBox(height: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// -----------------------------------------------------------------
+// BAGO: Widget para sa bawat Source Card
+// -----------------------------------------------------------------
+class SourceCard extends StatelessWidget {
+  final String title;
+  final String url;
+  final String snippet;
+  final VoidCallback onTap;
+
+  const SourceCard({
+    Key? key,
+    required this.title,
+    required this.url,
+    required this.snippet,
+    required this.onTap,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      elevation: 2,
+      margin: const EdgeInsets.only(bottom: 16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: InkWell(
+        onTap: url.isNotEmpty ? onTap : null, // BINAGO: I-disable ang tap kung walang URL
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: const Color(0xFF43C5FC), // Match app theme
+                    ),
+              ),
+              const SizedBox(height: 4),
+              if (url.isNotEmpty) // BINAGO: Huwag ipakita kung empty ang URL
+                Text(
+                  url,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Colors.grey[600],
+                      ),
+                ),
+              if (url.isNotEmpty) const SizedBox(height: 12),
+              if (url.isEmpty) const SizedBox(height: 8), // mas maliit na space kung walang url
+              Text(
+                snippet,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Colors.black87,
+                    ),
+              ),
             ],
           ),
         ),

@@ -7,7 +7,7 @@ class ApiService {
   // Palitan ang URL na ito ng iyong NGROK URL.
   // Ito ay dapat ang "Forwarding" URL na nagsisimula sa "https://"
   // -----------------------------------------------------------------
-  String apiUrl = 'https://54aa2cdf6e65.ngrok-free.app';
+  String apiUrl = 'https://5b623efabb9d.ngrok-free.app';
 
   // Siguraduhin na ang endpoint ay "/check"
   String get checkUrl => '$apiUrl/check';
